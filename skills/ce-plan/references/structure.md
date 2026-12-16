@@ -146,28 +146,6 @@ Apply `Model` per the all-or-nothing rule above rather than annotating ad hoc. G
 - `Model: haiku -- mechanical rename across ~30 call sites, no design decisions`
 - `Model: fable -- this unit only drafts onboarding copy, no code`
 
-#### 3.5b Optional: TypeSafe/Jev Opportunity Check
-
-While drafting each unit's Approach and any Key Technical Decisions, watch
-for three shapes in the plan's own subject matter (the system being
-planned — never `ce-plan`/`ce-work` itself): fragile classification/routing
-against a fixed or fuzzy vocabulary (hand-maintained alias tables, regex
-matching, or parsing a full LLM's freeform output back into an enum);
-verify-then-trust parsing or extraction with no real validation step; or a
-confidence-gated auto-act decision implemented as a fixed heuristic instead
-of a calibrated threshold. The moment any of the three appears, read
-`references/jev-integration.md` before finalizing that unit's Approach — it
-defines the shapes precisely, names the matching TypeSafe/Jev primitive, and
-shows how to phrase the resulting Key Technical Decision.
-
-**This is always optional and never a default.** Most plans will not trigger
-this check at all, and that is the ordinary, unremarkable outcome — do not
-force a Jev mention into a plan whose subject matter doesn't call for it.
-When it does apply, surface it as a clearly labeled optional KTD or Approach
-note (see the guide for the exact phrasing convention) and let the user
-accept or defer it like any other decision; never adopt it silently or treat
-it as load-bearing for the unit's core path unless the user opts in.
-
 #### 3.6 Keep Planning-Time and Implementation-Time Unknowns Separate
 
 If something is important but not knowable yet, record it explicitly under deferred implementation notes rather than pretending to resolve it in the plan.

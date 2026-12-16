@@ -985,6 +985,24 @@ describe("cross-model-doc-review acpx transport preflight", () => {
 })
 
 const ANTIGRAVITY_BINS = ["agy_acp_server.par", "localharness_external"]
+function agyAcpStream(text: string, model = "gemini-4-neon", base = path.join(temp("xmodel-doc-stream-"), "s")) {
+  const rpc = (body: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", ...body })
+  const sessionId = "stub-agy-session-1"
+  writeFileSync(`${base}.stdout`, [
+    rpc({ id: 0, method: "initialize", params: { protocolVersion: 1, clientInfo: { name: "acpx", version: ACPX_PIN } } }),
+    rpc({ id: 0, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.23" }, authMethods: [] } }),
+    rpc({ id: 1, method: "session/new", params: { cwd: "/tmp/cwd", mcpServers: [] } }),
+    rpc({ id: 1, result: { sessionId, configOptions: [{ id: "model", type: "select", currentValue: model }] } }),
+    rpc({ id: 2, method: "session/set_config_option", params: { sessionId, configId: "thought_level", value: "high" } }),
+    rpc({ id: 2, result: { configOptions: [{ id: "model", type: "select", currentValue: model }] } }),
+    rpc({ id: 3, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: "Review the document." }] } }),
+    rpc({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Checking." } } } }),
+    rpc({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } }),
+    rpc({ id: 3, result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } } }),
+  ].join("\n") + "\n")
+  writeFileSync(`${base}.exit`, "0\n")
+  return base
+}
 function unadvertisedStream(model: string, available: string, base: string) {
   const rpc = (body: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", ...body })
   writeFileSync(`${base}.stdout`, [
@@ -997,12 +1015,99 @@ function unadvertisedStream(model: string, available: string, base: string) {
   writeFileSync(`${base}.exit`, "1\n")
 }
 
+// What acpx@0.22.0 prints when codex-acp refuses a session option the account's
+// model does not list: the option request fails before any prompt is sent.
+function configRejectedStream(configId: string, value: string, base: string) {
+  const rpc = (body: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", ...body })
+  const sessionId = "stub-session-1"
+  writeFileSync(`${base}.stdout`, [
+    rpc({ id: 0, method: "initialize", params: { protocolVersion: 1 } }),
+    rpc({ id: 0, result: { protocolVersion: 1, authMethods: [] } }),
+    rpc({ id: 1, method: "session/new", params: { cwd: "/tmp/cwd", mcpServers: [] } }),
+    rpc({ id: 1, result: { sessionId } }),
+    rpc({ id: 2, method: "session/set_config_option", params: { sessionId, configId: "mode", value: "read-only" } }),
+    rpc({ id: 2, result: { configOptions: [] } }),
+    rpc({ id: 3, method: "session/set_config_option", params: { sessionId, configId, value } }),
+    rpc({ id: 3, error: { code: -32602, message: "Invalid params" } }),
+  ].join("\n") + "\n")
+  writeFileSync(`${base}.exit`, "1\n")
+}
+
+describe("cross-model-doc-review codex account catalog (#2074, #2075)", () => {
+  const codexRun = (base: string, env: Record<string, string> = {}) => {
+    const sb = sandbox(["codex"], base)
+    const runDir = makeRunDir()
+    const r = run(["claude", "codex", "adversarial", makeDoc(), "plan", "none", runDir], runDir, { ...sb.env, ...env })
+    return { sb, runDir, r }
+  }
+
+  test("an account without gpt-6.1-terra falls back once to gpt-6.1-sol", () => {
+    const base = path.join(temp("xmodel-doc-stream-"), "s")
+    unadvertisedStream("gpt-6.1-terra", "gpt-6.1-sol, gpt-6-luna", `${base}.1`)
+    acpStream({ text: review(), meta: { modelId: "gpt-6.1-sol" } }, `${base}.2`)
+    const { sb, runDir, r } = codexRun(base)
+    expect(calls(sb)).toBe(2)
+    expect(r.stderr).toContain("falling back to gpt-6.1-sol")
+    expect(argv(sb).join(" ")).toContain("--model gpt-6.1-sol")
+    expect(published(runDir, "adversarial-codex.json").model_requested).toBe("gpt-6.1-sol")
+  })
+
+  test("a configured codex model the account lacks stays exact", () => {
+    const base = path.join(temp("xmodel-doc-stream-"), "s")
+    unadvertisedStream("gpt-6.1-terra", "gpt-6.1-sol", `${base}.1`)
+    const { sb, r } = codexRun(base, { CROSS_MODEL_MODEL_OVERRIDE_TARGET: "codex", CROSS_MODEL_MODEL_OVERRIDE: "gpt-6.1-terra" })
+    expect(calls(sb)).toBe(1)
+    expect(r.stderr).toContain("did not advertise that model")
+    expect(r.files).toEqual([])
+  })
+
+  test("a refused editorial reasoning_effort retries once without it and records the effort unverified", () => {
+    const base = path.join(temp("xmodel-doc-stream-"), "s")
+    configRejectedStream("reasoning_effort", "high", `${base}.1`)
+    acpStream({ text: review(), meta: { modelId: "gpt-6.1-terra" } }, `${base}.2`)
+    const { sb, runDir, r } = codexRun(base)
+    expect(calls(sb)).toBe(2)
+    expect(r.stderr).toContain("refused reasoning_effort=high")
+    const retried = argv(sb)
+    expect(retried).toContain("mode=read-only")
+    expect(retried.some((a) => a.startsWith("reasoning_effort="))).toBe(false)
+    expect(published(runDir, "adversarial-codex.json").effort_requested).toBe("unverified")
+  })
+
+  test("a refused configured effort skips and names the refused option", () => {
+    const base = path.join(temp("xmodel-doc-stream-"), "s")
+    configRejectedStream("reasoning_effort", "xhigh", `${base}.1`)
+    const { sb, r } = codexRun(base, { CROSS_MODEL_EFFORT_OVERRIDE: "xhigh" })
+    expect(calls(sb)).toBe(1)
+    expect(r.stderr).toMatch(/transport unavailable \(pre-egress, route\): Invalid params .*reasoning_effort=xhigh/)
+    expect(r.files).toEqual([])
+  })
+
+  test("the model fallback and the effort retry each apply once on the same run", () => {
+    const base = path.join(temp("xmodel-doc-stream-"), "s")
+    unadvertisedStream("gpt-6.1-terra", "gpt-6.1-sol", `${base}.1`)
+    configRejectedStream("reasoning_effort", "high", `${base}.2`)
+    acpStream({ text: review(), meta: { modelId: "gpt-6.1-sol" } }, `${base}.3`)
+    const { sb, runDir } = codexRun(base)
+    expect(calls(sb)).toBe(3)
+    const out = published(runDir, "adversarial-codex.json")
+    expect([out.model_requested, out.effort_requested]).toEqual(["gpt-6.1-sol", "unverified"])
+  })
+})
+
 describe("cross-model-doc-review antigravity route", () => {
   test("--emit-adapter antigravity denies every permission and isolates GEMINI_HOME", () => {
-    const command = emitAdapter("antigravity")
+    const command = emitAdapter("antigravity", { PATH: sandbox(["agy"]).bin })
     expect(command).toContain(`npx -y --package ${ACPX_RANGE} -- env -u npm_config_package acpx --cwd`)
     expect(command).toContain("GEMINI_HOME=<gemini-home>")
-    expect(command).toContain("--deny-all --model gemini-4-argon antigravity exec --config-option mode=default --config-option thinking_level=high")
+    expect(command).toContain("--deny-all --model gemini-4-argon --agent <agy-acp-wrapper> exec --config-option mode=default --config-option thought_level=high")
+    expect(command).not.toContain("ANTIGRAVITY_HARNESS_PATH=")
+    const emptyPathCmd = emitAdapter("antigravity", { PATH: sandbox([]).bin })
+    expect(emptyPathCmd).toContain("--deny-all --model gemini-4-argon --agent <agy-acp-wrapper> exec --config-option mode=default --config-option thought_level=high")
+    expect(emptyPathCmd).not.toContain("ANTIGRAVITY_HARNESS_PATH=")
+    const legacyCmd = emitAdapter("antigravity", { PATH: sandbox(ANTIGRAVITY_BINS).bin })
+    expect(legacyCmd).toContain("ANTIGRAVITY_HARNESS_PATH=")
+    expect(legacyCmd).toContain("--deny-all --model gemini-4-argon antigravity exec --config-option mode=default --config-option thinking_level=high")
   })
 
   test("Argon unoffered falls back once to Flash, and a Gemini host never selects Antigravity", () => {
@@ -1019,6 +1124,28 @@ describe("cross-model-doc-review antigravity route", () => {
     expect(out.serving_family).toBe("gemini")
     expect(resolvePeers("gemini", "codex,claude,grok,antigravity", ANTIGRAVITY_BINS)).not.toContain("antigravity")
     expect(resolvePeers("claude", "codex,claude,grok,antigravity", ANTIGRAVITY_BINS, { CROSS_MODEL_HOST_HARNESS: "antigravity" })).not.toContain("antigravity")
+  })
+
+  test("native agy falls back once to gemini-4-neon when Flash is absent and verifies model_actual", () => {
+    const base = path.join(temp("xmodel-doc-stream-"), "s")
+    unadvertisedStream(
+      "gemini-4-argon",
+      "gemini-4-neon, gemini-4-carbon, gemini-pro-orchestrator-neon",
+      `${base}.1`,
+    )
+    agyAcpStream(review(), "gemini-4-neon", `${base}.2`)
+    const sb = sandbox(["agy"], base)
+    const runDir = makeRunDir()
+    const r = run(["claude", "antigravity", "adversarial", makeDoc(), "plan", "none", runDir], runDir, sb.env)
+    expect(calls(sb)).toBe(2)
+    expect(r.stderr).toContain("falling back to gemini-4-neon")
+    expect(argv(sb)).toContain("--agent")
+    expect(argv(sb)).toContain("thought_level=high")
+    const out = published(runDir, "adversarial-antigravity.json")
+    expect(out.model_requested).toBe("gemini-4-neon")
+    expect(out.model_actual).toBe("gemini-4-neon")
+    expect(out.serving_family).toBe("gemini")
+    expect(out.independence_verified).toBe(true)
   })
 })
 

@@ -88,7 +88,9 @@ Without an explicit pipeline, autonomous runs skip planning, treat review as opt
 
 An invalidating settlement conflict from planning or review stops the pipeline before shipping. Non-halting flagged conflicts become residuals that reach the PR's settled-decisions line.
 
-No git remote: commit locally and skip push, PR creation, and CI watch. That is a terminal local-only path, not an error to retry.
+A small change, such as a version bump, runs a smaller chain: no simplification, tests it can affect, and a browser pass only when it reaches a page. Review always runs.
+
+No git remote, or `mode:local-only` from a caller such as [`/afg`](./afg.md): commit locally and skip push, PR creation, and CI watch. That is a terminal local-only path, not an error to retry.
 
 `lfg` never launches `/goal` itself. `ce-work` implements the plan and returns control, so `lfg` can run review and shipping.
 
@@ -135,6 +137,14 @@ Skip `lfg` when:
 - You only want a commit and PR for work that already exists → `/ce-commit-push-pr`
 - You want to inspect the diagnosis before any fix → `/ce-debug`
 - The repo has unusual shipping rules that need hand-driven git or release work
+
+## Make It Automatic
+
+`lfg` runs only when you ask for it, because it pushes and opens a PR without stopping. If you want an agent to use it whenever you hand off a change to ship, add a standing instruction to your agent's instruction file (the repo's `AGENTS.md`/`CLAUDE.md`, or your global one):
+
+> When I ask for a change to be made and shipped as a new PR, including saying yes to one you proposed, invoke the `lfg` skill. Skip it for changes to an open PR's branch, and for work I've said I want to see before it ships.
+
+The trigger is what you intend, not particular words. Most handoffs are a "yes" to a change the agent proposed after investigating, so the instruction names that case. "A new PR" includes follow-ups to a merged PR and excludes pushes to a PR that is still open; ship those with `ce-commit-push-pr`.
 
 ---
 

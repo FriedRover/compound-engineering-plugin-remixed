@@ -2950,6 +2950,25 @@ print(json.dumps({
     expect(d.has_failing_checks).toBe(false)
   })
 
+  test("a failed check is not actionable while its rerun on the same head is unfinished; the rerun's failure is", () => {
+    const firstRun = { key: "CI/test", name: "test", status: "COMPLETED", conclusion: "FAILURE", details_url: "run-1" }
+    for (const status of ["IN_PROGRESS", "QUEUED"]) {
+      const sd = path.join(dir, `rerun-${status}`)
+      const rerunning = { ...FAILING, threads: [], checks: [firstRun, { key: "CI/test", name: "test", status, conclusion: null, details_url: "run-2" }] }
+      const d = snapshot(sd, fetchFile(dir, `rerun-${status}.json`, rerunning))
+      expect(d.checks_terminal, status).toBe(false)
+      expect(d.has_failing_checks, status).toBe(false)
+      expect(d.all_checks_ok, status).toBe(false)
+      expect(d.counts.ci, status).toBe(0)
+
+      const rerunFailed = { ...rerunning, checks: [firstRun, { key: "CI/test", name: "test", status: "COMPLETED", conclusion: "FAILURE", details_url: "run-2" }] }
+      const after = snapshot(sd, fetchFile(dir, `rerun-${status}-failed.json`, rerunFailed))
+      expect(after.checks_terminal, status).toBe(true)
+      expect(after.has_failing_checks, status).toBe(true)
+      expect(after.actionable.ci.map((c: any) => c.details_url), status).toContain("run-2")
+    }
+  })
+
   test("clean + terminal + approved: all_checks_ok true, mergeStateStatus passthrough, no open needs-human", () => {
     const clean = {
       ...FAILING,
@@ -3414,11 +3433,43 @@ print(json.dumps({
     writeFileSync(statePath, JSON.stringify(st))
     const bare = spawnSync("python3", [SCRIPT, "snapshot", "--pr", "1", "--repo", "o/r", "--state-dir", sd,
       "--fetch-file", fetchFile(dir, "se2.json", FAILING)], { encoding: "utf8" })
-    expect(bare.status).not.toBe(0)
-    expect(bare.stderr).toContain("requires --start-invocation or --invocation-id")
+    expect(bare.status).toBe(2)
+    const diagnostic = bare.stderr.trimEnd().split("\n").at(-1)
+    expect(diagnostic).toContain("--start-invocation")
+    expect(diagnostic).toContain("--invocation-id")
+    expect(diagnostic).toContain("--session-started-at")
+    expect(diagnostic).toContain("--invocation-budget-seconds")
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toEqual(st)
 
     const fresh = snapshot(sd, fetchFile(dir, "se3.json", FAILING), ["--start-invocation"])
     expect(fresh.invocation_elapsed_seconds).toBeLessThan(10)
+  })
+
+  test("snapshot partial resume names all required resume flags and leaves state untouched", () => {
+    const sd = path.join(dir, "partial-resume")
+    snapshot(sd, fetchFile(dir, "pr1.json", FAILING))
+    const statePath = path.join(sd, "state.json")
+    const st = JSON.parse(readFileSync(statePath, "utf8"))
+    const partial = spawnSync("python3", [SCRIPT, "snapshot", "--pr", "1", "--repo", "o/r", "--state-dir", sd,
+      "--fetch-file", fetchFile(dir, "pr2.json", FAILING), "--invocation-id", st.invocation_id], { encoding: "utf8" })
+    expect(partial.status).toBe(2)
+    const diagnostic = partial.stderr.trimEnd().split("\n").at(-1)
+    expect(diagnostic).toContain("--start-invocation")
+    expect(diagnostic).toContain("--invocation-id")
+    expect(diagnostic).toContain("--session-started-at")
+    expect(diagnostic).toContain("--invocation-budget-seconds")
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toEqual(st)
+  })
+
+  test("snapshot --help documents all three required resume flags", () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1" }
+    delete env.FORCE_COLOR
+    const help = spawnSync("python3", [SCRIPT, "snapshot", "--help"], { encoding: "utf8", env })
+    expect(help.status, help.stderr).toBe(0)
+    const normalized = help.stdout.replace(/\u001b\[[0-9;]*m/g, "").replace(/\s+/g, " ")
+    expect(normalized).toMatch(/--invocation-id INVOCATION_ID (?:(?!--[a-z]).)*required on every resume/)
+    expect(normalized).toMatch(/--session-started-at SESSION_STARTED_AT (?:(?!--[a-z]).)*required on every resume/)
+    expect(normalized).toMatch(/--invocation-budget-seconds INVOCATION_BUDGET_SECONDS (?:(?!--[a-z]).)*required on every resume/)
   })
 
   test("a new invocation clock starts after a slow first fetch", () => {
