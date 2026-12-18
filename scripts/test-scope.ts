@@ -34,6 +34,31 @@ export const TEST_GROUPS = {
     ],
   },
   prototype: { inputs: ["skills/ce-prototype/"], tests: ["tests/skills/ce-prototype-server.test.ts"] },
+  "polish-live": {
+    inputs: ["skills/ce-polish/"],
+    tests: [
+      "tests/skills/ce-polish-live-endpoint.test.ts",
+      "tests/skills/ce-polish-live-endpoint.smoke.test.ts",
+      "tests/skills/ce-polish-live-loop.test.ts",
+      "tests/skills/ce-polish-live-recovery.test.ts",
+    ],
+  },
+  afg: {
+    inputs: ["skills/afg/"],
+    tests: [
+      "tests/skills/afg-allocate.test.ts",
+      "tests/skills/afg-board.test.ts",
+      "tests/skills/afg-contract.test.ts",
+      "tests/skills/afg-decision.test.ts",
+      "tests/skills/afg-gate.test.ts",
+      "tests/skills/afg-map.test.ts",
+      "tests/skills/afg-policy.test.ts",
+      "tests/skills/afg-trail.test.ts",
+      "tests/skills/afg-until.test.ts",
+      "tests/skills/afg-upstream.test.ts",
+      "tests/skills/afg-work.test.ts",
+    ],
+  },
 }
 
 type Group = keyof typeof TEST_GROUPS

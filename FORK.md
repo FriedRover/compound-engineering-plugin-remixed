@@ -7,10 +7,9 @@ This repo is [jmatthewhouse](https://github.com/FriedRover)'s fork of
 **`compound-engineering-plugin-remixed`** — both the GitHub repo and the
 Claude Code marketplace name declared inside it — so it's never mistaken
 for, and never collides with, a stock upstream install under the shared
-plugin name `compound-engineering-plugin`. It carries three custom features
-on top of upstream: **per-unit model selection**, an **optional
-TypeSafe/Jev integration**, and an **optional writing-standards hook in
-`ce-noslop`**. Everything else — every other skill, docs, install
+plugin name `compound-engineering-plugin`. It carries two custom features
+on top of upstream: **per-unit model selection** and an **optional
+writing-standards hook in `ce-noslop`**. Everything else — every other skill, docs, install
 paths for other hosts — is unmodified upstream content. See the
 [README](README.md) for what Compound Engineering itself does.
 
@@ -139,58 +138,7 @@ contracts — those route a single authoring step, or a whole unit, to a
 different external harness/CLI entirely; this feature only varies which
 Claude model tier serves an ordinary in-harness native subagent.
 
-### 2. Optional TypeSafe/Jev integration
-
-[TypeSafe's Jev](https://docs.typesafe.ai/introduction) is a "System One"
-model — not a text/code generator, a narrow, very cheap (~$0.042/M input
-tokens) model that answers typed Choice/Score/Noul questions against text
-you give it and returns calibrated probabilities. Two independent,
-both-optional hooks, neither on by default:
-
-**Advisory detector (`ce-plan`, no runtime dependency).** While drafting a
-unit's Approach or Key Technical Decisions, `ce-plan` watches for three
-shapes in the *plan's own subject matter* (not in `ce-plan`/`ce-work`
-itself): fragile classification/routing against a fixed or fuzzy
-vocabulary, verify-then-trust parsing/extraction with no real check, or a
-confidence-gated auto-act decision built as a fixed heuristic. When one
-appears, it reads `skills/ce-plan/references/jev-integration.md` and
-surfaces an explicitly optional, clearly labeled KTD naming the matching
-Jev primitive — never adopted automatically. Most plans won't trigger this
-at all; that's expected. Since this only ever produces plan *text*, it adds
-no runtime dependency to `ce-plan` itself.
-
-**Verification gate (`ce-work`, a real runtime dependency, config-gated
-`off`).** When config key `jev_verification_gate` resolves to `on` (repo
-`config.local.yaml`/`config.yaml`, off by default) and `TYPESAFE_API_KEY`
-is set, `ce-work` runs TypeSafe's own "SDE Cascade" pattern on cheap-tier
-(`Model: haiku`) unit reports before trusting them: a batch of Noul checks
-("does the diff plausibly implement the Goal," "is any declared file left
-unaddressed," etc.) against the worker's diff and self-report. Any check
-firing above the threshold (default `0.4`) blocks a silent commit and
-either re-inspects the unit itself or re-dispatches it to a stronger tier,
-per `skills/ce-work/references/jev-verification-gate.md`. With the config
-key absent/`off` (the default) or the API key unset, `ce-work` never
-contacts TypeSafe at all.
-
-**Where it lives:**
-- `skills/ce-plan/references/jev-integration.md` (new) — what Jev is, the
-  three shapes to watch for, other cataloged patterns, how to phrase the
-  optional KTD, and a plain-`curl` call example
-- `skills/ce-plan/references/structure.md` (Phase 3.5b, new) — the hook
-  that tells `ce-plan` when to read the guide above
-- `skills/ce-work/references/jev-verification-gate.md` (new) — the
-  runnable protocol: config resolution, the exact Noul checks, gating
-  logic, escalation paths, recording, and the `curl` call
-- `skills/ce-work/references/execution-strategy.md` — the config-resolution
-  pointer plus the two integration-step hooks (serial and parallel) that
-  call the gate before a commit, when active
-
-Neither hook interacts with the per-unit-model-selection customization
-above beyond reading its `Model:` field to decide gate scope, and neither
-touches the existing reasoning-elevation or cross-model-execution
-contracts.
-
-### 3. Optional writing-standards hook in `ce-noslop`
+### 2. Optional writing-standards hook in `ce-noslop`
 
 `ce-noslop` is the one skill that `ce-plan`, `ce-brainstorm`, the PR and
 review writers, and the report skills all write through. The fork adds one
@@ -261,8 +209,7 @@ low-traffic personal fork:
 - **A rebase attempt reports conflicts in a touched file** — that means
   upstream restructured the unit-field docs or the native-dispatch section;
   resolve it once, deliberately, rather than letting it silently drift out
-  of sync. The two files this fork adds outright (`jev-integration.md`,
-  `jev-verification-gate.md`) can't conflict; the risk is entirely in the
+  of sync. The risk is entirely in the
   three existing upstream files this fork also edits (`structure.md`,
   `plan-sections.md`, `execution-strategy.md`) plus, now, the one-line
   rename in `.claude-plugin/marketplace.json` — `README.md` is deliberately
@@ -278,6 +225,15 @@ git log --oneline main..upstream/main   # non-empty = upstream has moved
 
 ### How to rebase
 
+**Histories are unrelated.** This repo's history does not share a base with
+`upstream/main`, so `git merge upstream/main` and `git rebase upstream/main`
+both stop on hundreds of add/add conflicts. The 3.41.0 sync worked this way
+instead: branch from `upstream/main`, apply this fork's own diff (the
+difference between the last synced upstream commit and this fork's `main`)
+with `git apply --3way`, re-verify, then commit that tree on a branch from
+`origin/main` (`git read-tree --reset -u <rebuilt-commit>`), so the PR is an
+ordinary fast-forward-able change. Last synced upstream: 3.41.0 (`6ac8fc35`).
+
 A merge also works and needs no force-push: branch off `main`, `git merge
 upstream/main`, resolve the same files, open a PR. The 3.38.1 sync used that
 route.
@@ -290,8 +246,7 @@ git rebase upstream/main
 # plan-sections.md, execution-strategy.md, or the marketplace.json name —
 # re-read the surrounding upstream text and re-apply the same intent from
 # "The customizations"/"Why renamed" sections rather than blindly keeping
-# "ours"; the two new jev-*.md files can't conflict since upstream doesn't
-# have them).
+# "ours").
 git push --force-with-lease origin main
 ```
 
@@ -302,11 +257,7 @@ survived:
 ```bash
 grep -n "All-or-nothing per plan" skills/ce-plan/references/structure.md
 grep -n "Plan-supplied model" skills/ce-work/references/execution-strategy.md
-grep -n "3.5b Optional: TypeSafe/Jev Opportunity Check" skills/ce-plan/references/structure.md
-grep -n "Optional Jev verification gate" skills/ce-work/references/execution-strategy.md
 grep -n '"name": "compound-engineering-plugin-remixed"' .claude-plugin/marketplace.json
-test -f skills/ce-plan/references/jev-integration.md && echo "jev-integration.md present"
-test -f skills/ce-work/references/jev-verification-gate.md && echo "jev-verification-gate.md present"
 ```
 
 If any of these come back empty/missing after an update, the merge/rebase

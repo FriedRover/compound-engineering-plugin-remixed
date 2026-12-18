@@ -4,7 +4,7 @@
     "name": "Kieran Klaassen and Trevin Chow"
   },
   "metadata": {
-    "description": "jmatthewhouse's personal fork of the Compound Engineering plugin marketplace (upstream: EveryInc/compound-engineering-plugin), with per-unit model selection and an optional TypeSafe/Jev integration added. See FORK.md.",
+    "description": "jmatthewhouse's personal fork of the Compound Engineering plugin marketplace (upstream: EveryInc/compound-engineering-plugin), with per-unit model selection and an optional writing-standards hook added. See FORK.md.",
     "version": "1.0.3"
   },
   "plugins": [
